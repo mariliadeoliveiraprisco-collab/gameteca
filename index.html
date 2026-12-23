@@ -53,6 +53,13 @@ details{background:var(--card);border-radius:12px;margin-bottom:8px}summary{padd
 .s1{border-color:#ffb86b;color:#ffb86b}.s2{background:var(--ac);border-color:var(--ac);color:#10130a}.s3{background:#5fb4ff;border-color:#5fb4ff;color:#06121f}
 .bar{height:6px;background:var(--line);border-radius:9px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ac)}
 .row>div:last-child{flex:1;min-width:0}.busca{margin-bottom:10px}
+input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--ac)}
+.pick{max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:8px}
+.pick label{display:flex;gap:10px;align-items:center;margin:0;padding:10px;color:var(--tx);font-size:15px;border-bottom:1px solid var(--line)}
+.org .g{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
+.org .g img{pointer-events:none}.org .cv{outline:2px dashed var(--line)}
+.g.solto{position:relative;z-index:5;opacity:.9;pointer-events:none}.g.solto .cv{outline-color:var(--ac)}
+.marca{display:flex;flex-wrap:wrap;gap:8px}
 #msg{color:#ffb86b;font-size:13px;margin-top:8px}
 </style>
 </head>
@@ -66,7 +73,7 @@ details{background:var(--card);border-radius:12px;margin-bottom:8px}summary{padd
 <script>
 const ST={quero:"Quero jogar",jogando:"Jogando",zerado:"Zerado",parado:"Parado"};
 const SUG=["Resident Evil 2 Remake","Resident Evil 3 Remake","Resident Evil 4 Remake","Resident Evil 5","Resident Evil 7","Resident Evil Village","Hogwarts Legacy","Fortnite","Crash Bandicoot N. Sane Trilogy","Overcooked! 2","The Exit 8","Supermarket Simulator","Minecraft","GTA V","Red Dead Redemption 2","Elden Ring","The Witcher 3","Forza Horizon 5","Halo Infinite","Hollow Knight","God of War","The Last of Us Part I","Zelda: Breath of the Wild","EA Sports FC 26","Cuphead","It Takes Two","Cyberpunk 2077","Stardew Valley"];
-let inicial={},games=[],base=[],lists=[],docs={},checks={},aberto=null,busca="",falta=false,abertas=new Set(),erro="",tab="estante",filtro="jogando",db=null,assets=null,loaded=false;
+let inicial={},games=[],base=[],lists=[],docs={},checks={},aberto=null,busca="",falta=false,abertas=new Set(),erro="",estante=null,organizar=false,arrastando=false,tab="estante",filtro="jogando",db=null,assets=null,loaded=false;
 const $=s=>document.querySelector(s);
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const hue=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))%360,7);
@@ -147,8 +154,66 @@ function listaDe(g){
   const partes=all.filter(l=>l.grupo===k&&k);if(partes.length<2)return partes[0];
   const alvo=limpo(g.nome);return partes.find(l=>limpo(l.nome)===alvo)||partes.find(l=>limpo(l.nome).replace("remake","")===alvo);
 }
+const nomesEstantes=()=>[...new Set(games.flatMap(g=>g.estantes||[]))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+const mesmo=(a,b)=>a.localeCompare(b,"pt-BR",{sensitivity:"base"})===0;
+const posicao=g=>g.pos?.[estante]??1e9;
+async function guardarOrdem(ids){
+  const mudar=[];ids.forEach((id,i)=>{const g=games.find(x=>x.id===id);if(g&&g.pos?.[estante]!==i)mudar.push({...g,pos:{...g.pos,[estante]:i}})});
+  mudar.forEach(g=>{const i=games.findIndex(x=>x.id===g.id);games[i]=g;docs[g.id]=g});
+  render();
+  try{if(db)for(const g of mudar){const{id,...d}=g;await db.doc("games/"+id).set(d)}else local();erro=""}catch(e){erro="Não salvou a ordem: "+e.message;render()}
+}
+function arrastavel(gr){
+  const atual=()=>[...gr.children].sort((a,b)=>a.style.order-b.style.order);
+  const mover=(b,alvo)=>{const l=atual(),de=l.indexOf(b),para=l.indexOf(alvo);if(de<0||para<0||de===para)return false;l.splice(de,1);l.splice(para,0,b);l.forEach((x,i)=>x.style.order=i);return true};
+  [...gr.children].forEach((b,i)=>{
+    b.style.order=i;
+    b.onkeydown=e=>{const passo={ArrowLeft:-1,ArrowRight:1}[e.key];if(!passo)return;e.preventDefault();const l=atual(),alvo=l[l.indexOf(b)+passo];if(alvo&&mover(b,alvo)){const id=b.dataset.id;guardarOrdem(atual().map(x=>x.dataset.id));document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus()}};
+    b.onpointerdown=e=>{
+      if(arrastando||e.button)return;e.preventDefault();arrastando=true;
+      let x=e.clientX,y=e.clientY,quadro;const r=b.getBoundingClientRect(),dx=x-r.left,dy=y-r.top;b.classList.add("solto");
+      const segue=()=>{b.style.transform="";const n=b.getBoundingClientRect();b.style.transform=`translate(${x-dx-n.left}px,${y-dy-n.top}px)`};
+      const troca=()=>{const alvo=document.elementFromPoint(x,y)?.closest(".org .g");if(alvo&&alvo!==b){b.style.transform="";mover(b,alvo)}segue()};
+      const rola=()=>{const v=Math.hypot(x-e.clientX,y-e.clientY)<12?0:y<80?-10:y>innerHeight-130?10:0;if(v){scrollBy(0,v);troca()}quadro=requestAnimationFrame(rola)};rola();
+      const move=ev=>{if(ev.pointerId!==e.pointerId)return;x=ev.clientX;y=ev.clientY;troca()};
+      const fim=ev=>{if(ev.pointerId!==e.pointerId)return;cancelAnimationFrame(quadro);removeEventListener("pointermove",move);removeEventListener("pointerup",fim);removeEventListener("pointercancel",fim);arrastando=false;guardarOrdem(atual().map(z=>z.dataset.id))};
+      addEventListener("pointermove",move);addEventListener("pointerup",fim);addEventListener("pointercancel",fim);
+    };
+  });
+}
+function editEstante(antigo){
+  const d=$("#dlg");d.textContent="";
+  const marcados=new Set(games.filter(g=>antigo&&(g.estantes||[]).includes(antigo)).map(g=>g.id));
+  d.append(el("h2","",antigo?"Editar estante":"Nova estante"));
+  const nl=el("label","","Nome da estante"),nome=el("input");nome.id="f_estante";nl.htmlFor=nome.id;nome.maxLength=40;nome.value=antigo||"";nome.placeholder="Ex.: Terror, Co-op, Favoritos";d.append(nl,nome);
+  const q=el("input");q.type="search";q.placeholder="Buscar jogo pra colocar";q.setAttribute("aria-label","Buscar jogo pra colocar");q.style.marginTop="12px";
+  const box=el("div","pick"),ordem=[...games].sort((a,b)=>marcados.has(b.id)-marcados.has(a.id)||a.nome.localeCompare(b.nome,"pt-BR"));
+  const lista=()=>{box.textContent="";ordem.filter(g=>g.nome.toLowerCase().includes(q.value.trim().toLowerCase())).forEach(g=>{const l=el("label"),c=el("input");c.type="checkbox";c.checked=marcados.has(g.id);c.onchange=()=>c.checked?marcados.add(g.id):marcados.delete(g.id);l.append(c,el("span","",g.nome));box.append(l)})};
+  q.oninput=lista;lista();d.append(q,box);
+  const msg=el("p");msg.id="msg";msg.setAttribute("role","status");
+  const acts=el("div","acts"),cancel=el("button","","Cancelar"),ok=el("button","pri","Salvar");cancel.onclick=()=>d.close();
+  const aplicar=async(novo)=>{
+    ok.disabled=true;msg.textContent="Salvando…";
+    try{
+      for(const g of [...games]){
+        const atual=g.estantes||[],fica=atual.filter(x=>x!==antigo&&x!==novo);
+        if(novo&&marcados.has(g.id))fica.push(novo);
+        if(atual.length!==fica.length||fica.some(x=>!atual.includes(x))){const pos={...g.pos};if(antigo&&antigo!==novo){if(novo&&antigo in pos)pos[novo]=pos[antigo];delete pos[antigo]}await save({...g,estantes:fica,pos})}
+      }
+      estante=novo;filtro="todos";busca="";d.close();render();
+    }catch(e){msg.textContent="Não salvou: "+e.message;ok.disabled=false}
+  };
+  ok.onclick=()=>{const n=nome.value.trim();
+    if(!n){msg.textContent="Dê um nome pra estante.";return}
+    if(!marcados.size){msg.textContent="Marque pelo menos um jogo.";return}
+    if(nomesEstantes().some(x=>x!==antigo&&mesmo(x,n))){msg.textContent="Já existe uma estante com esse nome.";return}
+    aplicar(n)};
+  if(antigo){const del=el("button","","Excluir");del.onclick=()=>{if(del.textContent==="Excluir"){del.textContent="Confirmar?";return}aplicar(null)};acts.append(del)}
+  acts.append(cancel,ok);d.append(msg,acts);d.showModal();
+}
 function render(){
-  if(loaded)try{localStorage.setItem("onde",JSON.stringify({tab,aberto,abertas:[...abertas]}))}catch(e){}
+  if(arrastando)return;
+  if(loaded)try{localStorage.setItem("onde",JSON.stringify({estante,tab,aberto,abertas:[...abertas]}))}catch(e){}
   if(document.activeElement?.closest?.("#view details input")&&document.activeElement.value)return;
   const v=$("#view");v.textContent="";
   $("#sub").textContent=loaded?`${games.length} jogo(s) · ${games.filter(g=>g.status==="zerado").length} zerado(s)`:"Carregando…";
@@ -158,16 +223,23 @@ function render(){
   if(tab==="checks")return viewChecks(v);
   if(tab==="estante"){
     const q=el("input","busca");q.type="search";q.placeholder="Buscar jogo";q.setAttribute("aria-label","Buscar jogo");q.value=busca;
-    q.oninput=()=>{busca=q.value;render();const n=$(".busca");n.focus();n.setSelectionRange(busca.length,busca.length)};v.append(q);
+    q.oninput=()=>{organizar=false;busca=q.value;render();const n=$(".busca");n.focus();n.setSelectionRange(busca.length,busca.length)};v.append(q);
+    if(estante&&!nomesEstantes().includes(estante))estante=null;
+    const es=el("div","chips");es.setAttribute("aria-label","Estantes");
+    [null,...nomesEstantes()].forEach(n=>{const b=el("button",estante===n?"on":"",n?`📁 ${n} (${games.filter(g=>(g.estantes||[]).includes(n)).length})`:"Todas as estantes");b.onclick=()=>{organizar=false;estante=n;filtro=n?"todos":"jogando";busca="";render()};es.append(b)});
+    const nova=el("button","","+ Nova estante");nova.onclick=()=>editEstante();es.append(nova);v.append(es);
+    if(!estante)organizar=false;
+    if(estante){const a=el("div","chips"),o=el("button",organizar?"pri":"",organizar?"✔ Pronto":"↕️ Organizar"),e=el("button","","✏️ Editar “"+estante+"”");o.onclick=()=>{organizar=!organizar;filtro="todos";busca="";render()};e.onclick=()=>editEstante(estante);a.append(o,e);v.append(a)}
+    if(organizar)v.append(el("p","sub","Segure uma capa e arraste pro lugar que quiser."));
     const ch=el("div","chips");
-    [["todos","Todos"],...Object.entries(ST)].forEach(([k,n])=>{const b=el("button",filtro===k?"on":"",n);b.onclick=()=>{filtro=k;busca="";render()};ch.append(b)});
+    [["todos","Todos"],...Object.entries(ST)].forEach(([k,n])=>{const b=el("button",filtro===k?"on":"",n);b.onclick=()=>{organizar=false;filtro=k;busca="";render()};ch.append(b)});
     v.append(ch);
     const t=busca.trim().toLowerCase();
-    const list=games.filter(g=>t?g.nome.toLowerCase().includes(t):filtro==="todos"||g.status===filtro).sort((a,b)=>(b.criado||0)-(a.criado||0));
+    const list=games.filter(g=>!estante||(g.estantes||[]).includes(estante)).filter(g=>t?g.nome.toLowerCase().includes(t):filtro==="todos"||g.status===filtro).sort((a,b)=>(estante?posicao(a)-posicao(b):0)||(b.criado||0)-(a.criado||0));
     if(!list.length){v.append(el("p","empty","Nada aqui ainda. Toque em “+ Jogo”."));return}
-    const gr=el("div","grid");
-    list.forEach(g=>{const b=el("button","g");b.append(cover(g),el("small","",ST[g.status]+(g.nota?" · "+"★".repeat(g.nota):"")));b.setAttribute("aria-label",g.nome);b.onclick=()=>edit(g);gr.append(b)});
-    v.append(gr);
+    const gr=el("div",organizar?"grid org":"grid");
+    list.forEach(g=>{const b=el("button","g");b.append(cover(g),el("small","",ST[g.status]+(g.nota?" · "+"★".repeat(g.nota):"")));b.setAttribute("aria-label",g.nome);b.dataset.id=g.id;if(!organizar)b.onclick=()=>edit(g);gr.append(b)});
+    v.append(gr);if(organizar)arrastavel(gr);
   }else if(tab==="diario"){
     const list=games.filter(g=>g.fim).sort((a,b)=>b.fim.localeCompare(a.fim));
     if(!list.length)v.append(el("p","empty","Marque um jogo como zerado, com a data, e ele aparece aqui."));
@@ -210,6 +282,12 @@ function edit(old){
   const paint=()=>[...stars.children].forEach((b,i)=>b.classList.toggle("f",i<g.nota));
   for(let n=1;n<=5;n++){const b=el("button","","★");b.setAttribute("aria-label",n+" estrela(s)");b.onclick=()=>{g.nota=g.nota===n?0:n;paint()};stars.append(b)}paint();d.append(stars);
   field("Anotações",el("textarea"),"obs").maxLength=2000;
+  d.append(el("label","","Estantes"));
+  g.estantes=[...(g.estantes||(!old&&estante?[estante]:[]))];
+  const marca=el("div","marca");
+  const chipE=n=>{const b=el("button",g.estantes.includes(n)?"on":"","📁 "+n);b.type="button";b.setAttribute("aria-pressed",g.estantes.includes(n));b.onclick=()=>{const i=g.estantes.indexOf(n);i<0?g.estantes.push(n):g.estantes.splice(i,1);b.classList.toggle("on",i<0);b.setAttribute("aria-pressed",i<0)};marca.append(b)};
+  nomesEstantes().forEach(chipE);
+  const ne=el("input");ne.id="f_nova";ne.placeholder="Ou crie uma estante nova";ne.setAttribute("aria-label","Nova estante");ne.maxLength=40;ne.style.marginTop="8px";d.append(marca,ne);
   const f=el("input");f.type="file";f.accept="image/*";f.id="capa";const l=el("label","","Capa (foto da galeria)");l.htmlFor="capa";d.append(l,f);
   const msg=el("p");msg.id="msg";msg.setAttribute("role","status");
   const acts=el("div","acts"),cancel=el("button","","Cancelar"),ok=el("button","pri","Salvar");
@@ -217,6 +295,7 @@ function edit(old){
   ok.onclick=async()=>{
     g.nome=g.nome.trim();if(!g.nome){msg.textContent="Coloque o nome do jogo.";return}
     ok.disabled=true;msg.textContent="Salvando…";
+    const n=ne.value.trim();if(n){const ja=nomesEstantes().find(x=>mesmo(x,n))||n;if(!g.estantes.includes(ja))g.estantes.push(ja)}
     try{
       if(f.files[0]){const s=await shrink(f.files[0]);
         if(assets){g.capaId=(await assets.upload(s.blob)).id;delete g.capaData}else{g.capaData=s.data;delete g.capaId}}
@@ -226,11 +305,11 @@ function edit(old){
   if(old){const del=el("button","","Excluir");del.onclick=async()=>{if(del.textContent==="Excluir"){del.textContent="Confirmar?";return}try{await remove(old);d.close()}catch(e){msg.textContent="Não excluiu: "+e.message}};acts.append(del)}
   acts.append(cancel,ok);d.append(msg,acts);d.showModal();
 }
-document.querySelectorAll("nav [data-t]").forEach(b=>b.onclick=()=>{tab=b.dataset.t;busca="";render()});
+document.querySelectorAll("nav [data-t]").forEach(b=>b.onclick=()=>{organizar=false;tab=b.dataset.t;busca="";render()});
 $("#add").onclick=()=>{if(loaded)edit()};
 function useLocal(){db=null;assets=null;try{const x=JSON.parse(localStorage.getItem("gameteca2"))||{};docs={...inicial,...x.docs};checks=x.checks||{};(JSON.parse(localStorage.getItem("gameteca"))||[]).forEach(g=>docs[g.id]??=g)}catch(e){}merge();loaded=true;render()}
 (async()=>{
-  try{const o=JSON.parse(localStorage.getItem("onde"));if(o){tab=o.tab;aberto=o.aberto;abertas=new Set(o.abertas)}}catch(e){}
+  try{const o=JSON.parse(localStorage.getItem("onde"));if(o){tab=o.tab;estante=o.estante||null;if(estante)filtro="todos";aberto=o.aberto;abertas=new Set(o.abertas)}}catch(e){}
   render();
   try{const x=JSON.parse($("#dados").textContent);base=x.games.map((g,i)=>({nota:0,plataforma:"Xbox",horas:"",obs:"",criado:-i,...g}));lists=x.lists;inicial=x.docs}
   catch(e){$("#sub").textContent="Não consegui carregar sua planilha. Feche e abra de novo.";return}
