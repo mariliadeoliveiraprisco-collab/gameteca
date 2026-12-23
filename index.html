@@ -248,8 +248,48 @@ function render(){
     const s=el("div","stats"),z=games.filter(g=>g.status==="zerado"),n=games.filter(g=>g.nota);
     [["Zerados",z.length],["Zerados este ano",z.filter(g=>(g.fim||"").startsWith(today().slice(0,4))).length],["Jogando",games.filter(g=>g.status==="jogando").length],["Na fila",games.filter(g=>g.status==="quero").length],["Horas anotadas",Math.round(games.reduce((a,g)=>a+(+g.horas||0),0))],["Nota média",n.length?(n.reduce((a,g)=>a+g.nota,0)/n.length).toFixed(1).replace(".",","):"–"]]
     .forEach(([k,x])=>{const d=el("div","stat");d.append(el("b","",x),el("span","",k));s.append(d)});
-    v.append(s);
+    v.append(s);areaBackup(v);
   }
+}
+async function baixarBackup(msg){
+  try{
+    const d=JSON.parse(JSON.stringify(docs));
+    for(const g of Object.values(d))if(g.capaId){try{const r=await fetch("/_blob/"+encodeURIComponent(g.capaId));if(!r.ok)continue;const b=await r.blob();g.capaData=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=no;f.readAsDataURL(b)});delete g.capaId}catch(e){}}
+    const nome="gameteca-backup-"+today()+".json",arq=new File([JSON.stringify({app:"gameteca",v:1,data:today(),docs:d,checks})],nome,{type:"application/json"});
+    let ok=false;
+    if(navigator.canShare?.({files:[arq]})&&matchMedia("(pointer:coarse)").matches){try{await navigator.share({files:[arq]});ok=true}catch(e){if(e.name==="AbortError")return}}
+    if(!ok){const a=el("a");a.href=URL.createObjectURL(arq);a.download=nome;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+    msg.textContent="Backup gerado: "+nome+". Confira se o arquivo foi salvo.";
+  }catch(e){msg.textContent="Não consegui gerar o backup: "+e.message}
+}
+async function lerBackup(arq,msg){
+  let b;
+  try{b=JSON.parse(await arq.text());if(b.app!=="gameteca"||typeof b.docs!=="object"||typeof b.checks!=="object"||!b.docs||!b.checks)throw 0}
+  catch(e){msg.textContent="Esse arquivo não é um backup da Gameteca.";return}
+  const d=$("#dlg");d.textContent="";
+  const no=el("button","","Cancelar"),sim=el("button","pri","Restaurar"),acts=el("div","acts"),aviso=el("p");aviso.id="msg";
+  d.append(el("h2","","Restaurar backup?"),el("p","sub",`Backup de ${br(b.data)}. Ele substitui o que está marcado neste aparelho.`),aviso,acts);acts.append(no,sim);
+  no.onclick=()=>d.close();
+  sim.onclick=async()=>{
+    sim.disabled=true;
+    const nd=Object.fromEntries(Object.entries(b.docs).filter(([k,g])=>g&&typeof g.nome==="string").map(([k,g])=>[k,{...g,id:k}]));
+    const nc=Object.fromEntries(Object.entries(b.checks).filter(([k,c])=>c&&c.v&&Array.isArray(c.extra)));
+    try{
+      if(db){for(const g of Object.values(nd)){const{id,...x}=g;await db.doc("games/"+id).set(x)}for(const[k,c]of Object.entries(nc))await db.doc("checks/"+k).set(c)}
+      const antes={docs,checks};docs=nd;checks=nc;
+      if(!db){try{local()}catch(e){docs=antes.docs;checks=antes.checks;throw e}}
+      merge();d.close();render();
+    }catch(e){aviso.textContent="Não restaurou: "+e.message;sim.disabled=false}
+  };
+  d.showModal();
+}
+function areaBackup(v){
+  if(window.claude)return; // dentro do Claude o download é bloqueado
+  const msg=el("p","sub");msg.setAttribute("role","status");
+  const a=el("div","chips"),salvar=el("button","pri","💾 Salvar backup"),abrir=el("button","","📂 Restaurar backup"),f=el("input");
+  f.type="file";f.accept=".json,application/json";f.hidden=true;f.id="arq_backup";
+  salvar.onclick=()=>baixarBackup(msg);abrir.onclick=()=>f.click();f.onchange=()=>{if(f.files[0])lerBackup(f.files[0],msg);f.value=""};
+  a.append(salvar,abrir);const tit=el("h2","","Backup");tit.style.marginTop="24px";v.append(tit,el("p","sub","Guarda jogos, estantes, checklists e capas num arquivo. Use pra trocar de celular."),a,f,msg);
 }
 function local(){try{localStorage.setItem("gameteca2",JSON.stringify({docs,checks}))}catch(e){throw new Error("sem espaço no aparelho")}}
 async function save(g){
