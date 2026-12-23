@@ -87,8 +87,18 @@ function merge(){const m=new Map(base.map(g=>[g.id,g]));Object.values(docs).forE
   const cheio=Object.fromEntries(Object.entries(d).filter(([k,v])=>v!==""&&v!=null));
   m.delete(b.id);m.set(d.id,{...b,...docs[b.id],...cheio,oculto:d.oculto,baseId:b.id})});games=[...m.values()].filter(g=>!g.oculto)}
 const doc=k=>checks[k]||{v:{},extra:[]};
-function allLists(){return [...lists,...Object.entries(checks).filter(([k,d])=>d.nome).map(([k,d])=>({k,nome:d.nome,opts:["Ainda não","Jogando","Concluído"],sec:[{t:"Meu checklist",cols:["Status"],items:[]}]}))]}
-const items=(l,i)=>[...l.sec[i].items,...doc(l.k).extra.filter(e=>e.s===i).map(e=>[e.id,e.t,"",[0]])];
+const FIXOS={mortalkombat:[["Mortal Kombat 11",3],["Mortal Kombat 1",3],["Mortal Kombat XL",3]],overcooked:[["Overcooked!",2],["Overcooked! 2",2]],unravel:[["Unravel",3],["Unravel Two",3]],lifeisstrange:[["Life is Strange",1],["Life is Strange 2",1]]};
+const PREFIXO={callofduty:"Call of Duty",battlefield:"Battlefield",reddead:"",gta:"",tombraider:"Tomb Raider",walkingdead:"The Walking Dead",halo:"Halo",jurassicworld:"Jurassic World",residentevil:"Resident Evil",assassinscreed:"",farcry:"",grounded:"",littlenightmares:"",deadrising:""};
+function split(l){
+  const sec=l.sec.map((x,n)=>({...x,n}));
+  const parte=(nome,ss)=>({...l,id:l.k+"~"+chave(nome),nome,grupo:l.k,sec:ss});
+  if(FIXOS[l.k]){let i=0;return FIXOS[l.k].map(([nome,q])=>parte(nome,sec.slice(i,i+=q)))}
+  if(l.k==="crash"){const m=new Map;sec.forEach(x=>{const[j,a]=x.t.split(" · ");const nome=j.replace("It'S","It's");(m.get(nome)||m.set(nome,[]).get(nome)).push({...x,t:a})});return[...m].map(([nome,ss])=>parte(nome,ss))}
+  if(l.k in PREFIXO)return sec.map(x=>{let nome=x.t.replace(/^\d+\. /,"");const p=PREFIXO[l.k];if(p&&!nome.includes(p))nome=(p+" "+nome).replace("Halo Halo","Halo");return parte(nome,[x])});
+  return[{...l,id:l.k,grupo:l.k,sec}];
+}
+function allLists(){return [...lists.flatMap(split),...Object.entries(checks).filter(([k,d])=>d.nome).map(([k,d])=>({k,id:k,nome:d.nome,opts:["Ainda não","Jogando","Concluído"],sec:[{t:"Meu checklist",n:0,cols:["Status"],items:[]}]}))]}
+const items=(l,i)=>[...l.sec[i].items,...doc(l.k).extra.filter(e=>e.s===l.sec[i].n).map(e=>[e.id,e.t,"",[0]])];
 function prog(l,only){let f=0,t=0;l.sec.forEach((sc,i)=>{if(only!=null&&only!==i)return;items(l,i).forEach(it=>sc.cols.forEach((c,j)=>{t++;if((doc(l.k).v[it[0]+"_"+j]??it[3][j]??0)>=2)f++}))});return{f,t,p:t?Math.floor(f*100/t):0}}
 const fila={},pend={};
 async function saveCheck(k,d){
@@ -99,9 +109,11 @@ async function saveCheck(k,d){
 }
 function bar(p){const b=el("div","bar"),i=el("i");i.style.width=p+"%";b.append(i);return b}
 function viewChecks(v){
-  const all=allLists(),l=all.find(x=>x.k===aberto);
+  const all=allLists(),l=all.find(x=>x.id===aberto);
   if(!l){const ordem=x=>{const p=prog(x);return p.f&&p.f<p.t?0:p.f?2:1};
-    all.sort((a,b)=>ordem(a)-ordem(b)).forEach(x=>{const r=el("button","row"),t=el("div"),p=prog(x);t.append(el("strong","",x.nome),el("div","",`${p.f}/${p.t} · ${p.p}%`),bar(p.p));r.append(t);r.onclick=()=>{aberto=x.k;abertas.clear();render();scrollTo(0,0)};v.append(r)});return}
+    const q=el("input","busca");q.type="search";q.placeholder="Buscar checklist";q.setAttribute("aria-label","Buscar checklist");q.value=busca;
+    q.oninput=()=>{busca=q.value;render();const n=$(".busca");n.focus();n.setSelectionRange(busca.length,busca.length)};v.append(q);
+    all.filter(x=>x.nome.toLowerCase().includes(busca.trim().toLowerCase())).sort((a,b)=>ordem(a)-ordem(b)).forEach(x=>{const r=el("button","row"),t=el("div"),p=prog(x);t.append(el("strong","",x.nome),el("div","",`${p.f}/${p.t} · ${p.p}%`),bar(p.p));r.append(t);r.onclick=()=>{aberto=x.id;abertas.clear();render();scrollTo(0,0)};v.append(r)});return}
   const back=el("button","","← Todos");back.onclick=()=>{aberto=null;render()};
   const only=el("button",falta?"on":"","Só o que falta");only.onclick=()=>{falta=!falta;render()};
   const top=el("div","chips topo");top.append(back,only);const p=prog(l);
@@ -120,12 +132,21 @@ function viewChecks(v){
       r.append(ops);d.append(r);
     });
     const add=el("div","it"),inp=el("input"),ok=el("button","","+ Adicionar item");inp.placeholder="Novo objetivo (ex.: pegar a platina)";inp.setAttribute("aria-label","Novo objetivo");inp.maxLength=200;
-    ok.onclick=()=>{const t=inp.value.trim();if(!t)return;abertas.add(i);const o=doc(l.k);saveCheck(l.k,{...o,extra:[...o.extra,{s:i,id:"x"+Date.now().toString(36),t}]})};
+    ok.onclick=()=>{const t=inp.value.trim();if(!t)return;abertas.add(i);const o=doc(l.k);saveCheck(l.k,{...o,extra:[...o.extra,{s:sc.n,id:"x"+Date.now().toString(36),t}]})};
     add.append(inp,ok);d.append(add);v.append(d);
   });
 }
-const KEYS={fortnite:"fortnite",residentevil:"resident evil",crash:"crash",hogwartslegacy:"hogwarts",theexit8:"exit 8",overcooked:"overcooked",supermarketsimulator:"supermarket",ittakestwo:"it takes",mortalkombat:"mortal kombat",unravel:"unravel",splitfiction:"split fiction",avatarfop:"avatar",lifeisstrange:"life is strange",deadbydayligth:"dead by day",awayout:"a way out",callofduty:"call of duty",assassinscreed:"assassin",battlefield:"battlefield",reddead:"red dead",gta:"gta",tombraider:"tomb raider",walkingdead:"walking dead",farcry:"farcry",grounded:"grounded",littlenightmares:"little nightmares",deadrising:"dead rising",halo:"halo:",jurassicworld:"jurassic",valorant:"valorant",overwatch:"overwatch"};
-const listaDe=g=>allLists().find(l=>l.k===g.id||(KEYS[l.k]&&(g.nome.toLowerCase()+":").includes(KEYS[l.k])));
+const KEYS={fortinite:"fortnite",residentevil:"resident evil",crash:"crash",hogwartslegacy:"hogwarts",theexit8:"exit 8",overcooked:"overcooked",supermarketsimulator:"supermarket",ittakestwo:"it takes",mortalkombat:"mortal kombat",unravel:"unravel",splitfiction:"split fiction",avatarfop:"avatar",lifeisstrange:"life is strange",deadbydayligth:"dead by day",awayout:"a way out",callofduty:"call of duty",assassinscreed:"assassin",battlefield:"battlefield",reddead:"red dead",gta:"gta",tombraider:"tomb raider",walkingdead:"walking dead",farcry:"farcry",grounded:"grounded",littlenightmares:"little nightmares",deadrising:"dead rising",halo:"halo:",jurassicworld:"jurassic",valorant:"valorant",overwatch:"overwatch"};
+const ROMANO={i:1,ii:2,iii:3,iv:4,v:5,vi:6};
+const limpo=(n,g)=>{let t=n.toLowerCase().replace("bandicoot","").replace("raaccoon","raccoon").replace(/veronica +remake/,"veronica (remake)").replace(/\((?!remake).*?\)/g,"").replace(/crash team racing.*/,"ctr").replace(/nitro\.*$/,"");
+  t=t.replace(/call of duty|resident evil|assassin'?s creed|battlefield|tomb raider|the walking dead|jurassic world|red dead redemption|far ?cry|halo/g," ").replace(/:? *(cortex strikes back|warped|it'?s about time)/,"").replace(/[^a-z0-9]+/g," ").trim();
+  return t.split(" ").map(w=>ROMANO[w]||w).join("").replace("remaster","").replace(/^hd$/,"")};
+function listaDe(g){
+  const all=allLists(),proprio=all.find(l=>l.id===g.id);if(proprio)return proprio;
+  const k=Object.keys(KEYS).find(k=>(g.nome.toLowerCase()+":").includes(KEYS[k]));
+  const partes=all.filter(l=>l.grupo===k&&k);if(partes.length<2)return partes[0];
+  const alvo=limpo(g.nome);return partes.find(l=>limpo(l.nome)===alvo)||partes.find(l=>limpo(l.nome).replace("remake","")===alvo);
+}
 function render(){
   if(loaded)try{localStorage.setItem("onde",JSON.stringify({tab,aberto,abertas:[...abertas]}))}catch(e){}
   if(document.activeElement?.closest?.("#view details input")&&document.activeElement.value)return;
@@ -175,7 +196,7 @@ function edit(old){
   const field=(label,node,key)=>{const l=el("label","",label);node.id="f_"+key;l.htmlFor=node.id;node.value=g[key]??"";node.oninput=()=>g[key]=node.value;d.append(l,node);return node};
   d.append(el("h2","",old?old.nome:"Novo jogo"));
   if(old&&(old.gp||old.valor!=null))d.append(el("p","sub",[old.gp==="SIM"?"No Game Pass":old.gp==="COMPRADO"?"Comprado":"Fora do Game Pass",old.valor!=null?"R$ "+String(old.valor).replace(".",","):""].filter(Boolean).join(" · ")));
-  if(old){const l=listaDe(old),b=el("button","pri",l?"✅ Abrir checklist":"✅ Criar checklist");b.onclick=async()=>{const k=l?l.k:old.id;if(!l)await saveCheck(k,{v:{},extra:[],nome:old.nome});d.close();aberto=k;abertas.clear();tab="checks";render();scrollTo(0,0)};d.append(b)}
+  if(old){const l=listaDe(old),b=el("button","pri",l?"✅ Abrir checklist":"✅ Criar checklist");b.onclick=async()=>{const k=l?l.id:old.id;if(!l)await saveCheck(k,{v:{},extra:[],nome:old.nome});d.close();aberto=k;abertas.clear();tab="checks";render();scrollTo(0,0)};d.append(b)}
   const nome=field("Nome",el("input"),"nome");
   const dl=el("datalist");dl.id="sug";SUG.forEach(s=>{const o=el("option");o.value=s;dl.append(o)});d.append(dl);nome.setAttribute("list","sug");
   const sel=(opts)=>{const s=el("select");opts.forEach(([k,n])=>{const o=el("option","",n);o.value=k;s.append(o)});return s};
@@ -205,7 +226,7 @@ function edit(old){
   if(old){const del=el("button","","Excluir");del.onclick=async()=>{if(del.textContent==="Excluir"){del.textContent="Confirmar?";return}try{await remove(old);d.close()}catch(e){msg.textContent="Não excluiu: "+e.message}};acts.append(del)}
   acts.append(cancel,ok);d.append(msg,acts);d.showModal();
 }
-document.querySelectorAll("nav [data-t]").forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+document.querySelectorAll("nav [data-t]").forEach(b=>b.onclick=()=>{tab=b.dataset.t;busca="";render()});
 $("#add").onclick=()=>{if(loaded)edit()};
 function useLocal(){db=null;assets=null;try{const x=JSON.parse(localStorage.getItem("gameteca2"))||{};docs={...inicial,...x.docs};checks=x.checks||{};(JSON.parse(localStorage.getItem("gameteca"))||[]).forEach(g=>docs[g.id]??=g)}catch(e){}merge();loaded=true;render()}
 (async()=>{
