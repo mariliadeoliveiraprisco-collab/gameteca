@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="robots" content="noindex">
 <title>Minha Gameteca</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<meta name="theme-color" content="#0f1115">
 <meta name="claude:search" content="Diário de videogames para celular: marque jogos como quero jogar, jogando, zerado ou parado, dê nota, anote datas e horas, coloque capas e veja estatísticas. Visual escuro de estante, parecido com rastreadores de filmes e livros.">
 <style>
 :root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--tx:#eef0f4;--mu:#9aa3b2;--ac:#b7f34a}
@@ -64,6 +67,8 @@ input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--ac)}
 .cv{position:relative;box-shadow:0 3px 10px #0006;background:var(--card)}.selo{position:absolute;top:5px;left:5px;background:var(--ac);color:#10130a;font:700 10px/1 system-ui;border-radius:6px;padding:4px 5px}
 .g small.nm{color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.g small.nm+small{margin-top:0}
 .mais{width:100%;margin-top:14px}.achadas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.achadas button{padding:0;border-radius:10px;overflow:hidden;aspect-ratio:2/3}.achadas img{width:100%;height:100%;object-fit:cover}
+.aviso{background:var(--card);border:1px solid var(--ac);border-radius:12px;padding:12px;margin-bottom:12px}.aviso .acts{margin-top:8px}
+.selo.saiu{background:#ffb86b}
 #msg{color:#ffb86b;font-size:13px;margin-top:8px}
 </style>
 </head>
@@ -238,7 +243,8 @@ async function produtos(ids){
   const r=await fetch(LOJA+"products?bigIds="+ids.join(",")+"&market=BR&languages=pt-br&MS-CV=gameteca.1");
   if(!r.ok)throw new Error("loja indisponível");
   return (await r.json()).Products.map(p=>{const l=p.LocalizedProperties[0],im=l.Images.find(a=>a.ImagePurpose==="Poster")||l.Images.find(a=>a.ImagePurpose==="BoxArt");
-    return{id:p.ProductId,jogo:p.ProductKind==="Game",xbox:JSON.stringify(p.DisplaySkuAvailabilities||[]).includes("Windows.Xbox"),nome:l.ProductTitle.replace(/[™®©]/g,"").trim(),img:(im?.Uri||"").split("/image/")[1]||""}});
+    const compra=(p.DisplaySkuAvailabilities||[]).flatMap(s=>s.Availabilities||[]).find(a=>a.Actions?.includes("Purchase")&&a.OrderManagementData?.Price?.CurrencyCode==="BRL");
+    return{preco:compra?compra.OrderManagementData.Price.ListPrice:null,id:p.ProductId,jogo:p.ProductKind==="Game",xbox:JSON.stringify(p.DisplaySkuAvailabilities||[]).includes("Windows.Xbox"),nome:l.ProductTitle.replace(/[™®©]/g,"").trim(),img:(im?.Uri||"").split("/image/")[1]||""}});
 }
 async function sugerir(nome){
   const r=await fetch(LOJA+"productFamilies/autosuggest?market=BR&languages=pt-br&productFamilyNames=Games&top=8&query="+encodeURIComponent(nome.replace(/\(.*?\)/g,"").trim()));
@@ -276,15 +282,55 @@ async function atualizarLista(){
     localStorage.removeItem("gp1:"+GP_DATA);GP_DATA=x.data;GP_IDS=x.ids;gravar("gplista",x);catEstado="";
   }catch(e){}
 }
+// compara a lista atual com a última vista neste aparelho e guarda o que mudou por 30 dias
+const DIA=864e5;
+let mud=ler("gpmud",[]).filter(m=>Date.now()-m.quando<30*DIA);
+function registrarMudancas(){
+  if(!cat)return;
+  const antes=ler("gpsnap",null),nomes=new Map(cat.map(x=>[x.id,x.nome])),velhos=new Map(antes||[]),agora=new Set(GP_IDS);
+  const snap=GP_IDS.map(id=>[id,nomes.get(id)||velhos.get(id)||""]);
+  if(antes){
+    const novas=[...snap.filter(([id,n])=>n&&!velhos.has(id)).map(([id,nome])=>({id,nome,tipo:"entrou",quando:Date.now()})),
+      ...antes.filter(([id,n])=>n&&!agora.has(id)).map(([id,nome])=>({id,nome,tipo:"saiu",quando:Date.now()}))];
+    if(novas.length){const ids=new Set(novas.map(m=>m.id));mud=[...novas,...mud.filter(m=>!ids.has(m.id))];gravar("gpmud",mud)}
+  }
+  gravar("gpsnap",snap);
+}
+// saiu = nenhuma outra versão com o mesmo nome continua no catálogo
+const saiuDoGP=g=>!noGP(g)&&mud.some(m=>m.tipo==="saiu"&&nomeLoja(m.nome)===nomeLoja(g.nome));
+function areaNovidades(v){
+  if(!mud.length)return;
+  const meus=new Map(games.map(g=>[nomeLoja(g.nome),g]));
+  [["entrou","🆕 Entraram no Game Pass"],["saiu","👋 Saíram do Game Pass"]].forEach(([tipo,titulo])=>{
+    const l=mud.filter(m=>m.tipo===tipo);if(!l.length)return;
+    const d=el("details"),sm=el("summary","",titulo);sm.append(el("span","",l.length));d.append(sm);
+    l.forEach(m=>{const meu=meus.get(nomeLoja(m.nome)),b=el("button","it toca");
+      b.append(el("span","",m.nome),el("span","tag",meu?ST[meu.status]:"+ adicionar"));
+      b.onclick=()=>meu?edit(meu):edit(null,{nome:m.nome,img:cat?.find(x=>x.id===m.id)?.img||"",gp:tipo==="entrou"?"SIM":"NÃO"});d.append(b)});
+    v.append(d);
+  });
+}
+// lembrete de backup: a cada 14 dias; "Depois" adia 7
+function lembrarBackup(v){
+  if(window.claude||!Object.keys(docs).length&&!Object.keys(checks).length)return;
+  if(Date.now()<ler("bkpdepois",0)||Date.now()-ler("bkp",0)<14*DIA)return;
+  const a=el("div","aviso"),msg=el("p","sub"),acts=el("div","acts"),depois=el("button","","Depois"),agora=el("button","pri","💾 Salvar backup");
+  msg.setAttribute("role","status");
+  depois.onclick=()=>{gravar("bkpdepois",Date.now()+7*DIA);render()};
+  agora.onclick=async()=>{await baixarBackup(msg)};
+  acts.append(depois,agora);a.append(el("div","",ler("bkp",0)?"Faz tempo que você não salva um backup.":"Você ainda não salvou um backup dos seus jogos."),acts,msg);v.append(a);
+}
 async function iniciarLoja(){
   if(window.claude)return; // dentro do Claude a loja é bloqueada
   await atualizarLista();
   await carregarCatalogo();
-  if((tab==="catalogo"||origem==="gp")&&!document.activeElement?.matches?.("input,select")&&!$("#dlg").open)render();
+  registrarMudancas();
+  if((tab==="catalogo"||tab==="estante"||origem==="gp")&&!document.activeElement?.matches?.("input,select")&&!$("#dlg").open)render();
   await buscarCapas();
 }
 const SERIES=[["Assassin's Creed",/assassin/i],["Battlefield",/battlefield/i],["Call of Duty",/call of duty/i],["Crash",/crash (bandicoot|team)/i],["Dead Rising / Island",/dead (rising|island)/i],["Far Cry",/far ?cry/i],["Gears of War",/^gears/i],["GTA",/^gta|grand theft/i],["Halo",/^halo(?!ween)/i],["Life is Strange",/life is strange/i],["Mortal Kombat",/mortal kombat/i],["Resident Evil",/resident evil/i],["Tomb Raider",/tomb raider/i],["Walking Dead",/walking dead/i]];
 function seletor(rotulo,opts,valor,muda){const s=el("select");s.setAttribute("aria-label",rotulo);opts.forEach(([k,n])=>{const o=el("option","",n);o.value=k;s.append(o)});s.value=valor;s.onchange=()=>{s.blur();muda(s.value)};return s}
+const reais=n=>n===0?"Grátis":"R$ "+n.toFixed(2).replace(".",",");
 const passa=g=>(!origem||(origem==="gp"?noGP(g):origem==="comprado"?g.gp==="COMPRADO":g.gp!=="COMPRADO"&&!noGP(g)))&&(!serie||SERIES.find(s=>s[0]===serie)?.[1].test(g.nome));
 function ordenar(a,b){
   if(ordem==="az"||ordem==="za")return (ordem==="az"?1:-1)*a.nome.localeCompare(b.nome,"pt-BR",{numeric:true});
@@ -319,6 +365,7 @@ function viewCatalogo(v){
   const meus=new Map(games.map(g=>[nomeLoja(g.nome),g]));
   const f=el("div","filtros");f.style.gridTemplateColumns="1fr 1fr";
   f.append(seletor("Mostrar",[["","Todos"],["fora","Fora da minha lista"],["meus","Na minha lista"]],catFiltro,x=>{catFiltro=x;catLimite=60;render()}),seletor("Ordenar",[["az","A–Z"],["za","Z–A"]],catOrdem,x=>{catOrdem=x;catLimite=60;render()}));
+  areaNovidades(v);
   const info=el("p","sub"),gr=el("div","grid"),mais=el("button","mais","Mostrar mais");v.append(f,info,gr,mais);
   const lista=()=>{
     const t=busca.trim().toLowerCase();
@@ -342,8 +389,8 @@ function viewCatalogo(v){
     const g2=el("div","grid");fora.append(g2);
     loja.itens.forEach(x=>{const meu=meus.get(nomeLoja(x.nome)),b=el("button","g"),c=cover(meu?{...meu,img:meu.img||x.img}:x);
       if(meu)c.append(el("span","selo","✓ NA LISTA"));
-      b.append(c,el("small","nm",x.nome),el("small","",meu?ST[meu.status]:"+ adicionar"));b.setAttribute("aria-label",x.nome);
-      b.onclick=()=>meu?edit(meu):edit(null,{nome:x.nome,img:x.img,gp:noGP(x)?"SIM":"NÃO"});g2.append(b)});
+      b.append(c,el("small","nm",x.nome),el("small","",meu?ST[meu.status]:"+ adicionar"),el("small","",noGP(x)?"No Game Pass":x.preco!=null?reais(x.preco):""));b.setAttribute("aria-label",x.nome);
+      b.onclick=()=>meu?edit(meu):edit(null,{nome:x.nome,img:x.img,gp:noGP(x)?"SIM":"NÃO",...(!noGP(x)&&x.preco!=null?{valor:x.preco}:{})});g2.append(b)});
     if(loja.estado==="indo")fora.append(el("p","empty","Buscando…"));
     else if(loja.estado==="erro"){const b=el("button","pri mais","Não consegui buscar. Tentar de novo");b.onclick=()=>buscar(loja.pulo>0);fora.append(b)}
     else{if(!loja.itens.length)fora.append(el("p","empty",loja.mais?"Nada de console nesta página.":"Nenhum jogo de Xbox encontrado."));
@@ -366,6 +413,7 @@ function render(){
   if(tab==="checks")return viewChecks(v);
   if(tab==="catalogo")return viewCatalogo(v);
   if(tab==="estante"){
+    lembrarBackup(v);
     const q=el("input","busca");q.type="search";q.placeholder="Buscar jogo";q.setAttribute("aria-label","Buscar jogo");q.value=busca;
     q.oninput=()=>{organizar=false;busca=q.value;render();const n=$(".busca");n.focus();n.setSelectionRange(busca.length,busca.length)};v.append(q);
     if(estante&&!nomesEstantes().includes(estante))estante=null;
@@ -388,7 +436,7 @@ function render(){
     if(origem||serie||ordem)v.append(el("p","sub",`${list.length} jogo(s)`));
     if(!list.length){v.append(el("p","empty",origem||serie?"Nenhum jogo com esses filtros.":"Nada aqui ainda. Toque em “+ Jogo”."));return}
     const gr=el("div",organizar?"grid org":"grid");
-    list.forEach(g=>{const b=el("button","g");b.append(cover(g),el("small","",ST[g.status]+(g.nota?" · "+"★".repeat(g.nota):"")));b.setAttribute("aria-label",g.nome);b.dataset.id=g.id;if(!organizar)b.onclick=()=>edit(g);gr.append(b)});
+    list.forEach(g=>{const b=el("button","g");b.append(cover(g),el("small","",ST[g.status]+(g.nota?" · "+"★".repeat(g.nota):"")));b.setAttribute("aria-label",g.nome);b.dataset.id=g.id;if(saiuDoGP(g))b.firstChild.append(el("span","selo saiu","SAIU DO GP"));if(!organizar)b.onclick=()=>edit(g);gr.append(b)});
     v.append(gr);if(organizar)arrastavel(gr);
   }else if(tab==="diario"){
     const list=games.filter(g=>g.fim).sort((a,b)=>b.fim.localeCompare(a.fim));
@@ -409,6 +457,7 @@ async function baixarBackup(msg){
     let ok=false;
     if(navigator.canShare?.({files:[arq]})&&matchMedia("(pointer:coarse)").matches){try{await navigator.share({files:[arq]});ok=true}catch(e){if(e.name==="AbortError")return}}
     if(!ok){const a=el("a");a.href=URL.createObjectURL(arq);a.download=nome;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+    gravar("bkp",Date.now());
     msg.textContent="Backup gerado: "+nome+". Confira se o arquivo foi salvo.";
   }catch(e){msg.textContent="Não consegui gerar o backup: "+e.message}
 }
@@ -458,6 +507,7 @@ function edit(old,novo){
   const field=(label,node,key)=>{const l=el("label","",label);node.id="f_"+key;l.htmlFor=node.id;node.value=g[key]??"";node.oninput=()=>g[key]=node.value;d.append(l,node);return node};
   d.append(el("h2","",old?old.nome:g.nome||"Novo jogo"));
   if(noGP(g))d.append(el("p","sub","🟢 Está no Game Pass para console ("+GP_DATA+")"));
+  if(old&&saiuDoGP(old))d.append(el("p","sub","🟠 Saiu do Game Pass nos últimos 30 dias"));
   if(old&&(old.gp||old.valor!=null))d.append(el("p","sub",[old.gp==="SIM"?"No Game Pass":old.gp==="COMPRADO"?"Comprado":"Fora do Game Pass",old.valor!=null?"R$ "+String(old.valor).replace(".",","):""].filter(Boolean).join(" · ")));
   if(old){const l=listaDe(old),b=el("button","pri",l?"✅ Abrir checklist":"✅ Criar checklist");b.onclick=async()=>{const k=l?l.id:old.id;if(!l)await saveCheck(k,{v:{},extra:[],nome:old.nome});d.close();aberto=k;abertas.clear();tab="checks";render();scrollTo(0,0)};d.append(b)}
   const nome=field("Nome",el("input"),"nome");
@@ -469,6 +519,7 @@ function edit(old,novo){
   const fim=el("input");fim.type="date";field("Zerado em",fim,"fim");
   st.onchange=()=>{g.status=st.value;if(g.status==="zerado"&&!g.fim)fim.value=g.fim=today()};
   const h=el("input");h.type="number";h.min=0;h.inputMode="decimal";field("Horas jogadas",h,"horas");
+  const val=el("input");val.type="number";val.min=0;val.step="0.01";val.inputMode="decimal";field("Valor (R$)",val,"valor");
   d.append(el("label","","Nota"));const stars=el("div","stars");
   const paint=()=>[...stars.children].forEach((b,i)=>b.classList.toggle("f",i<g.nota));
   for(let n=1;n<=5;n++){const b=el("button","","★");b.setAttribute("aria-label",n+" estrela(s)");b.onclick=()=>{g.nota=g.nota===n?0:n;paint()};stars.append(b)}paint();d.append(stars);
@@ -499,6 +550,7 @@ function edit(old,novo){
   ok.onclick=async()=>{
     g.nome=g.nome.trim();if(!g.nome){msg.textContent="Coloque o nome do jogo.";return}
     ok.disabled=true;msg.textContent="Salvando…";
+    if(g.valor===""||g.valor==null)delete g.valor;else g.valor=Number(g.valor);
     const n=ne.value.trim();if(n){const ja=nomesEstantes().find(x=>mesmo(x,n))||n;if(!g.estantes.includes(ja))g.estantes.push(ja)}
     try{
       if(f.files[0]){const s=await shrink(f.files[0]);
@@ -528,6 +580,7 @@ function useLocal(){db=null;assets=null;try{const x=JSON.parse(localStorage.getI
   db.collection("games").onSnapshot(s=>{docs={};s.docs.forEach(x=>docs[x.id]={...x.data(),id:x.id});g=true;pronto()},fail);
   db.collection("checks").onSnapshot(s=>{const n={};s.docs.forEach(x=>n[x.id]={v:{},extra:[],...x.data()});Object.keys(pend).forEach(k=>{if(pend[k])n[k]=checks[k]});checks=n;c=true;pronto()},fail);
 })();
+if(!window.claude&&"serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
 </html>
