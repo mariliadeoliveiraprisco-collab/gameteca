@@ -1,0 +1,44 @@
+name: Atualizar lista do Game Pass
+on:
+  schedule:
+    - cron: "17 12 * * *"   # todo dia, 09:17 de Brasília
+  workflow_dispatch:         # botão "Run workflow"
+permissions:
+  contents: write
+concurrency: gamepass
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar a lista de console (Brasil)
+        run: |
+          cat > /tmp/atualizar.py <<'PY'
+          import json, datetime, urllib.request, zoneinfo
+          URL = "https://catalog.gamepass.com/sigls/v2?id=f6f1f99f-9b49-4ccd-b3bf-4d9767a77f5e&language=pt-br&market=BR"
+          with urllib.request.urlopen(URL, timeout=60) as r:
+              resposta = json.load(r)
+          print("Lista:", resposta[0].get("title"))
+          ids = [x["id"] for x in resposta if "id" in x]
+          print(len(ids), "jogos")
+          if len(ids) < 200:
+              raise SystemExit("Resposta incompleta, nada foi alterado.")
+          try:
+              atual = json.load(open("gamepass.json"))["ids"]
+          except FileNotFoundError:
+              atual = []
+          if set(ids) == set(atual):
+              raise SystemExit(0)
+          hoje = datetime.datetime.now(zoneinfo.ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y")
+          with open("gamepass.json", "w") as f:
+              json.dump({"data": hoje, "ids": ids}, f, separators=(",", ":"))
+          PY
+          python3 /tmp/atualizar.py
+      - name: Salvar se mudou
+        run: |
+          git add gamepass.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Atualiza lista do Game Pass"
+          git push
